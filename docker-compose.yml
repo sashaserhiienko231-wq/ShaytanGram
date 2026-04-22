@@ -1,0 +1,131 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:14-alpine
+    container_name: shaytangram-postgres
+    environment:
+      POSTGRES_DB: shaytangram
+      POSTGRES_USER: shaytan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shaytan123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - shaytangram-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: shaytangram-redis
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - shaytangram-network
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: shaytangram-server
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://shaytan:${POSTGRES_PASSWORD:-shaytan123}@postgres:5432/shaytangram
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-your-super-secret-refresh-key}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./server:/app
+      - /app/node_modules
+    networks:
+      - shaytangram-network
+
+  realtime:
+    build:
+      context: ./realtime
+      dockerfile: Dockerfile
+    container_name: shaytangram-realtime
+    environment:
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key}
+    ports:
+      - "3001:3001"
+    depends_on:
+      - redis
+      - server
+    volumes:
+      - ./realtime:/app
+      - /app/node_modules
+    networks:
+      - shaytangram-network
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: shaytangram-ai
+    environment:
+      DATABASE_URL: postgresql://shaytan:${POSTGRES_PASSWORD:-shaytan123}@postgres:5432/shaytangram
+      REDIS_URL: redis://redis:6379
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    ports:
+      - "3002:3002"
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./ai-service:/app
+      - /app/node_modules
+    networks:
+      - shaytangram-network
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: shaytangram-client
+    environment:
+      REACT_APP_API_URL: http://localhost:3000
+      REACT_APP_WS_URL: ws://localhost:3001
+    ports:
+      - "3000:3000"
+    depends_on:
+      - server
+      - realtime
+    volumes:
+      - ./client:/app
+      - /app/node_modules
+    networks:
+      - shaytangram-network
+
+  nginx:
+    image: nginx:alpine
+    container_name: shaytangram-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./infra/nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - server
+      - client
+    networks:
+      - shaytangram-network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  shaytangram-network:
+    driver: bridge
